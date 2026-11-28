@@ -829,6 +829,21 @@
                 });
                 pEls = contentEl.querySelectorAll('p');
             } else {
+                // Bỏ qua chú thích ảnh: đoạn ngay sau ảnh mà toàn bộ chữ nằm trong in nghiêng / căn giữa
+                const hasImg = el => el && (el.tagName === 'IMG' || (el.querySelector && el.querySelector('img')));
+                const isCaption = p => {
+                    if (hasImg(p) && !p.textContent.trim()) return true; // đoạn chỉ chứa ảnh
+                    let prev = p.previousElementSibling;
+                    while (prev && !prev.textContent.trim() && !hasImg(prev)) prev = prev.previousElementSibling;
+                    if (!hasImg(prev)) return false;
+                    const txt = p.textContent.trim();
+                    if (!txt) return true;
+                    const italic = Array.from(p.querySelectorAll('em, i, small, figcaption'))
+                        .some(e => e.textContent.trim() === txt);
+                    const centered = (p.style.textAlign || getComputedStyle(p).textAlign) === 'center';
+                    return italic || (centered && txt.length <= 200);
+                };
+                pEls = Array.from(pEls).filter(p => !isCaption(p) && !p.closest('figcaption'));
                 pEls.forEach((p, i) => {
                     p.classList.add('tts-paragraph');
                     p.id = `tts-p-${i}`;
