@@ -274,6 +274,8 @@
         text-align: left !important;
         word-break: normal !important;
         overflow-wrap: break-word !important;
+        margin-bottom: 1.25rem !important;
+        line-height: 1.85 !important;
     }
 
     /* CSS CHO TRÌNH PHÁT AUDIO TRUYỆN AI */
@@ -354,9 +356,6 @@
         width: 0%;
         background: linear-gradient(90deg, #6366f1, #ec4899);
         transition: width 0.2s linear;
-    }
-    .tts-paragraph {
-        cursor: pointer;
     }
     @media (max-width: 600px) {
         .audio-player-card {
@@ -1331,26 +1330,6 @@
                     speakParagraph(currentIdx);
                 } else {
                     updateProgress();
-                }
-            });
-        }
-
-        // Bấm vào bất kỳ đoạn văn nào trên trang để nghe ngay từ đoạn đó
-        const contentEl = document.getElementById('chapter-content');
-        if (contentEl) {
-            contentEl.addEventListener('click', (e) => {
-                const p = e.target.closest('.tts-paragraph');
-                if (p) {
-                    const idx = paragraphs.indexOf(p);
-                    if (idx !== -1) {
-                        currentIdx = idx;
-                        if (!isPlaying) {
-                            isPlaying = true;
-                            isPaused = false;
-                            btnPlay.innerHTML = '⏸ Tạm Dừng';
-                        }
-                        speakParagraph(currentIdx);
-                    }
                 }
             });
         }
