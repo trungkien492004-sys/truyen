@@ -1,4 +1,4 @@
-// node scripts/_up_dttk.js <từ> <đến> [apply]
+// node scripts/_up_dttk.js <từ> <đến> [apply|verify]
 // Đăng chương story 7 từ "Downloads/Chuong N *.md" (mỗi số đúng 1 file). DB chapter_number = số chương + 1.
 // Chỉ thêm chương chưa có, không ghi đè.
 const fs = require('fs'), path = require('path'), { Pool } = require('pg');
@@ -26,7 +26,7 @@ const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').repl
     out.push({ ch, title: m[1].trim(), content });
   }
   const have = (await pool.query('select chapter_number n from chapters where story_id=7 and chapter_number between $1 and $2', [from + 1, to + 1])).rows;
-  if (have.length) throw new Error('DB đã có chapter_number: ' + have.map(r => r.n));
+  if (process.argv[4] !== 'verify' && have.length) throw new Error('DB đã có chapter_number: ' + have.map(r => r.n));
   console.log(`${out.length} chương, ${out[0].title} → ${out[out.length - 1].title}`);
   if (process.argv[4] === 'apply') {
     const c = await pool.connect();
@@ -37,8 +37,12 @@ const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').repl
       await c.query('commit');
     } catch (e) { await c.query('rollback'); throw e; } finally { c.release(); }
     const back = (await pool.query('select chapter_number n, content from chapters where story_id=7 and chapter_number between $1 and $2', [from + 1, to + 1])).rows;
-    const ok = out.filter(o => back.some(r => r.n === o.ch + 1 && r.content === o.content)).length;
+    const ok = out.filter(o => back.some(r => Number(r.n) === o.ch + 1 && r.content === o.content)).length;
     console.log(`đã ghi, đọc lại khớp ${ok}/${out.length}`);
+  }
+  if (process.argv[4] === 'verify') {
+    const back = (await pool.query('select chapter_number n, content from chapters where story_id=7 and chapter_number between $1 and $2', [from + 1, to + 1])).rows;
+    console.log('khớp', out.filter(o => back.some(r => Number(r.n) === o.ch + 1 && r.content === o.content)).length + '/' + out.length);
   }
   await pool.end();
 })().catch(e => { console.error(e.message); process.exit(1); });
