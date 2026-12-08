@@ -6,16 +6,21 @@ const cs = fs.readFileSync(path.join(__dirname, '_a10_backup.js'), 'utf8').match
 const pool = new Pool({ connectionString: cs, ssl: { rejectUnauthorized: false } });
 const DL = path.join(require('os').homedir(), 'Downloads');
 const [from, to] = process.argv.slice(2, 4).map(Number);
+// File gốc chỉ ghi "# Chương N", tên đặt thêm lúc đăng.
+const TITLES = { 354: 'Làng An Lành', 355: 'Nội Gián Mười Năm', 356: 'Truy Đuổi Trong Rừng Già', 357: 'Máu Trên Tuyết', 358: 'Bát Thần Úp Xuống' };
+// ch361, ch362 có 2 bản: dùng bản không có "(1)" (khớp cách tả Sol Ybent ở ch363 trở đi).
+const SKIP = /^Chuong 36[12] .*\(1\)\.md$/;
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(.+?)\*/g, '<em>$1</em>');
 
 (async () => {
   const files = fs.readdirSync(DL), out = [];
   for (let ch = from; ch <= to; ch++) {
-    const f = files.filter(n => n.startsWith(`Chuong ${ch} `) && n.endsWith('.md'));
+    const f = files.filter(n => n.startsWith(`Chuong ${ch} `) && n.endsWith('.md') && !SKIP.test(n));
     if (f.length !== 1) throw new Error(`ch${ch}: có ${f.length} file`);
     const md = fs.readFileSync(path.join(DL, f[0]), 'utf8').replace(/^﻿/, '').replace(/\r/g, '');
-    const paras = md.split(/\n\s*\n/).map(s => s.trim().replace(/\n+/g, ' ')).filter(Boolean);
+    const paras0 = md.split(/\n\s*\n/).map(s => s.trim().replace(/\n+/g, ' ')).filter(Boolean).map(p => p.replace(/^-\s+/, '- '));
+    const paras = TITLES[ch] && paras0[0] === `# Chương ${ch}` ? [`# Chương ${ch}: ${TITLES[ch]}`, ...paras0.slice(1)] : paras0;
     const m = paras[0].match(/^#\s*(Chương\s+(\d+)\s*:\s*.+)$/);
     if (!m || +m[2] !== ch) throw new Error('tiêu đề lạ ở ' + f[0] + ': ' + paras[0]);
     const body = paras.slice(1);
