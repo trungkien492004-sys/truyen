@@ -52,7 +52,7 @@
                     <div style="padding-top: 0.3rem;">
                         <% chaptersList.forEach(c => { %>
                             <% const isActive = c.chapter_number === chapter.chapter_number; %>
-                            <a href="/story/<%= story.id %>/chapter/<%= c.chapter_number %>" data-search="<%= c.chapter_number %> <%= (c.title || '').toLowerCase() %>" style="display: block; padding: 0.5rem 1.2rem; color: <%= isActive ? 'var(--accent-color)' : 'var(--text-primary)' %>; font-size: 0.88rem; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,0.02); font-weight: <%= isActive ? 'bold' : 'normal' %>; transition: background 0.2s;" class="toc-item <%= isActive ? 'toc-item-active' : '' %>">
+                            <a href="/story/<%= story.id %>/chapter/<%= c.chapter_number %>" data-search="<%= c.chapter_number %> <%= (c.title || '').toLowerCase() %>" class="toc-item <%= isActive ? 'toc-item-active' : '' %>">
                                 <% if (c.title && c.title.toLowerCase().startsWith('chương')) { %>
                                     <%= c.title %>
                                 <% } else { %>
@@ -215,13 +215,7 @@
                 <div style="position: sticky; top: 0; background: var(--bg-secondary); padding: 0.4rem 0.6rem 0.6rem 0.6rem; z-index: 1;">
                     <input type="text" class="toc-search-input" placeholder="Tìm chương (ví dụ: 15, tên chương)..." style="width: 100%; padding: 0.5rem 0.7rem; border-radius: 6px; border: 1px solid var(--border-color); background: rgba(0,0,0,0.3); color: var(--text-primary); font-size: 0.85rem; outline: none;" onclick="event.stopPropagation()">
                 </div>
-                <div class="toc-search-results">
-                    <% chaptersList.forEach(c => { %>
-                        <% const isActive = c.chapter_number === chapter.chapter_number; %>
-                        <a href="/story/<%= story.id %>/chapter/<%= c.chapter_number %>" data-search="<%= c.chapter_number %> <%= (c.title || '').toLowerCase() %>" style="display: block; padding: 0.65rem 1.2rem; color: <%= isActive ? 'var(--accent-color)' : 'var(--text-primary)' %>; font-size: 0.88rem; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,0.02); font-weight: <%= isActive ? 'bold' : 'normal' %>; transition: background 0.2s;" class="toc-item <%= isActive ? 'toc-item-active' : '' %>">
-                            Chương <%= c.chapter_number %><% if (c.title) { %>: <%= c.title %><% } %>
-                        </a>
-                    <% }) %>
+                <div class="toc-search-results" data-lazy-toc>
                 </div>
             </div>
         </div>
@@ -390,6 +384,8 @@
     .toc-dropdown-content::-webkit-scrollbar-thumb:hover {
         background: var(--text-secondary);
     }
+    .toc-item { display: block; padding: 0.55rem 1.2rem; color: var(--text-primary); font-size: 0.88rem; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,0.02); transition: background 0.2s; }
+    .toc-item-active { font-weight: bold; }
     .toc-item:hover {
         background: rgba(255, 255, 255, 0.05);
     }
@@ -550,6 +546,11 @@
             e.stopPropagation();
             const content = btn.nextElementSibling;
             const isVisible = content.style.display === 'block';
+            const lazy = content.querySelector('[data-lazy-toc]');
+            if (lazy && !lazy.firstElementChild) {
+                const src = document.querySelector('.toc-search-results:not([data-lazy-toc])');
+                if (src) lazy.innerHTML = src.innerHTML;
+            }
             
             // Đóng tất cả mục lục nhanh khác
             document.querySelectorAll('.toc-dropdown-content').forEach(c => c.style.display = 'none');

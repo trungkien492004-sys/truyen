@@ -282,6 +282,28 @@ router.get('/', async (req, res) => {
     const fromRange = (page - 1) * limit;
     const toRange = fromRange + limit - 1;
 
+    // Các phần phụ ở cuối trang (bình luận mới, top tác giả, đột phá hôm nay, phân loại truyện) không phụ thuộc
+    // phần trên, nên bắt đầu tải ngay từ đầu để chạy cùng lúc thay vì nối đuôi sau cùng.
+    const recentCommentsP = supabase
+      .from('comments')
+      .select('id, content, created_at, user_id, story_id, chapter_number, users!comments_user_id_fkey(display_name, avatar, equipped_frame, equipped_badge), stories(title)')
+      .order('created_at', { ascending: false })
+      .limit(5)
+      .then(r => r, e => ({ data: null, error: e }));
+    const topAuthorsP = fetchTopAuthors(5);
+    topAuthorsP.catch(() => {}); // lỗi được xử lý ở chỗ await bên dưới
+    const rankEventsStart = new Date();
+    rankEventsStart.setHours(0, 0, 0, 0);
+    const rankEventsP = supabase
+      .from('rank_up_events')
+      .select('id, from_rank, to_rank, rank_before_num, rank_after_num, created_at, users(display_name, avatar, equipped_frame, equipped_badge)')
+      .gte('created_at', rankEventsStart.toISOString())
+      .order('created_at', { ascending: false })
+      .limit(30)
+      .then(r => r, e => ({ data: null, error: e }));
+    const { getStoryTypesMap } = require('../services/storyClassifier');
+    const storyTypesP = getStoryTypesMap().catch(() => ({ comicIds: new Set(), novelIds: new Set() }));
+
     // 1. Query truyện — lọc theo story_type trực tiếp.
     // novel: match 'novel' hoặc NULL; comic: chỉ match 'comic'
     let query = supabase.from('stories_with_last_update').select('*', { count: 'exact' });
@@ -444,30 +466,19 @@ router.get('/', async (req, res) => {
     // Bình luận mới
     let recentComments = [];
     try {
-      const { data: commentsData, error: commentsErr } = await supabase
-        .from('comments')
-        .select('id, content, created_at, user_id, story_id, chapter_number, users!comments_user_id_fkey(display_name, avatar, equipped_frame, equipped_badge), stories(title)')
-        .order('created_at', { ascending: false })
-        .limit(5);
+      const { data: commentsData, error: commentsErr } = await recentCommentsP;
       if (!commentsErr && commentsData) recentComments = commentsData;
     } catch (e) {
       console.error('Lỗi lấy bình luận mới nhất:', e);
     }
 
     // Top tác giả
-    const topAuthors = await fetchTopAuthors(5);
+    const topAuthors = await topAuthorsP;
 
     // Sự kiện Đột Phá Cảnh Giới hôm nay
     let rankUpEventsToday = [];
     try {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-      const { data: eventsData } = await supabase
-        .from('rank_up_events')
-        .select('id, from_rank, to_rank, rank_before_num, rank_after_num, created_at, users(display_name, avatar, equipped_frame, equipped_badge)')
-        .gte('created_at', todayStart.toISOString())
-        .order('created_at', { ascending: false })
-        .limit(30);
+      const { data: eventsData } = await rankEventsP;
       const rankSettingsForFilter = (rankSettingsRes.status === 'fulfilled' && rankSettingsRes.value.data) ? rankSettingsRes.value.data : [];
       const lowestRankLabel = rankSettingsForFilter.length > 0
         ? rankSettingsForFilter.reduce((lowest, r) => (r.count < lowest.count ? r : lowest), rankSettingsForFilter[0]).label
@@ -488,8 +499,7 @@ router.get('/', async (req, res) => {
       ];
     }
 
-    const { getStoryTypesMap } = require('../services/storyClassifier');
-    const { comicIds, novelIds } = await getStoryTypesMap().catch(() => ({ comicIds: new Set(), novelIds: new Set() }));
+    const { comicIds, novelIds } = await storyTypesP;
 
     // Hàm tách dữ liệu bxh thành 2 nhóm: truyện tranh và truyện chữ
     function splitRanking(data) {
@@ -1180,30 +1190,14 @@ router.get('/random', async (req, res) => {
 router.get('/story/:id', async (req, res) => {
   const storyId = req.params.id;
   try {
-    // 1. Lấy thông tin truyện
-    const { data: story, error: storyErr } = await supabase
-      .from('stories')
-      .select('*')
-      .eq('id', storyId)
-      .single();
+    // Các truy vấn không phụ thuộc nhau nên chạy song song (trước đây chạy nối đuôi nhau nên trang mở rất chậm).
+    const uid = req.user && req.user.id;
+    const none = Promise.resolve({ data: null });
 
-    if (storyErr || !story) {
-      return res.status(404).send('Không tìm thấy truyện.');
-    }
-
-    // 2. Lấy danh sách thể loại của truyện này
-    const { data: storyGenresData } = await supabase
-      .from('story_genres')
-      .select('genre_id, genres(name, slug)')
-      .eq('story_id', storyId);
-
-    const storyGenres = storyGenresData ? storyGenresData.map(g => g.genres) : [];
-
-    // 3. Lấy danh sách chương của truyện
     // Supabase/PostgREST giới hạn tối đa 1000 dòng mỗi query - với truyện có >1000 chương phải
     // phân trang lấy nhiều lần rồi gộp lại, nếu không danh sách sẽ bị cắt cụt ở chương thứ 1000.
-    let chapters = [];
-    {
+    const chaptersP = (async () => {
+      let list = [];
       const PAGE_SIZE = 1000;
       let from = 0;
       while (true) {
@@ -1213,79 +1207,55 @@ router.get('/story/:id', async (req, res) => {
           .eq('story_id', storyId)
           .order('chapter_number', { ascending: true })
           .range(from, from + PAGE_SIZE - 1);
-
         if (pageErr) throw pageErr;
         if (!pageData || pageData.length === 0) break;
-
-        chapters = chapters.concat(pageData);
+        list = list.concat(pageData);
         if (pageData.length < PAGE_SIZE) break;
         from += PAGE_SIZE;
       }
+      return list;
+    })();
+    chaptersP.catch(() => {}); // lỗi được xử lý ở chỗ await bên dưới
+
+    // Bình luận ở cấp truyện
+    const commentsP = (async () => {
+      try {
+        const { data: commentsData } = await supabase
+          .from('comments')
+          .select('*, users!comments_user_id_fkey(display_name, avatar, equipped_badge, equipped_frame, user_stats(chapters_read))')
+          .eq('story_id', storyId)
+          .order('created_at', { ascending: false });
+        const list = commentsData || [];
+        await attachCommentLikes(list, uid);
+        return list;
+      } catch (e) {
+        console.error('Lỗi lấy bình luận truyện:', e);
+        return [];
+      }
+    })();
+
+    const [storyRes, genresRes, chapters, progressRes, bookmarkRes, ratingRes, summaryRes, comments, viewsRes] = await Promise.all([
+      supabase.from('stories').select('*').eq('id', storyId).single(),
+      supabase.from('story_genres').select('genre_id, genres(name, slug)').eq('story_id', storyId),
+      chaptersP,
+      uid ? supabase.from('reading_history').select('chapter_number').eq('user_id', uid).eq('story_id', storyId).single() : none,
+      uid ? supabase.from('bookmarks').select('status').eq('user_id', uid).eq('story_id', storyId).single() : none,
+      uid ? supabase.from('ratings').select('score').eq('user_id', uid).eq('story_id', storyId).single() : none,
+      supabase.from('story_ratings_summary').select('*').eq('story_id', storyId).single(),
+      commentsP,
+      supabase.from('story_alltime_views').select('view_count').eq('story_id', storyId).maybeSingle()
+    ]);
+
+    const story = storyRes.data;
+    if (storyRes.error || !story) {
+      return res.status(404).send('Không tìm thấy truyện.');
     }
-
-    // 4. Nếu người dùng đã đăng nhập: lấy tiến độ đọc + trạng thái bookmark + điểm đã chấm của truyện này
-    let readingProgress = null;
-    let bookmarkStatus = null;
-    let myRating = null;
-    if (req.user && req.user.id) {
-      const { data: progress } = await supabase
-        .from('reading_history')
-        .select('chapter_number')
-        .eq('user_id', req.user.id)
-        .eq('story_id', storyId)
-        .single();
-      readingProgress = progress ? progress.chapter_number : null;
-
-      const { data: bookmark } = await supabase
-        .from('bookmarks')
-        .select('status')
-        .eq('user_id', req.user.id)
-        .eq('story_id', storyId)
-        .single();
-      bookmarkStatus = bookmark ? bookmark.status : null;
-
-      const { data: ratingRow } = await supabase
-        .from('ratings')
-        .select('score')
-        .eq('user_id', req.user.id)
-        .eq('story_id', storyId)
-        .single();
-      myRating = ratingRow ? ratingRow.score : null;
-    }
-
-    // 5. Lấy điểm trung bình + số lượt đánh giá của truyện
-    const { data: ratingSummary } = await supabase
-      .from('story_ratings_summary')
-      .select('*')
-      .eq('story_id', storyId)
-      .single();
-
-    // 6. Lấy danh sách bình luận (chỉ lấy bình luận ở cấp độ truyện, tức chapter_number IS NULL)
-    let comments = [];
-    try {
-      const { data: commentsData } = await supabase
-        .from('comments')
-        .select('*, users!comments_user_id_fkey(display_name, avatar, equipped_badge, equipped_frame, user_stats(chapters_read))')
-        .eq('story_id', storyId)
-        .order('created_at', { ascending: false });
-      
-      comments = commentsData || [];
-      await attachCommentLikes(comments, req.user && req.user.id);
-    } catch (e) {
-      console.error('Lỗi lấy bình luận truyện:', e);
-    }
-
-    let totalViews = 0;
-    try {
-      const { data: vRow } = await supabase
-        .from('story_alltime_views')
-        .select('view_count')
-        .eq('story_id', storyId)
-        .maybeSingle();
-      if (vRow) totalViews = vRow.view_count || 0;
-    } catch (vErr) {
-      console.error('Lỗi lấy tổng view truyện:', vErr);
-    }
+    const storyGenres = genresRes.data ? genresRes.data.map(g => g.genres) : [];
+    const readingProgress = progressRes.data ? progressRes.data.chapter_number : null;
+    const bookmarkStatus = bookmarkRes.data ? bookmarkRes.data.status : null;
+    const myRating = ratingRes.data ? ratingRes.data.score : null;
+    const ratingSummary = summaryRes.data;
+    const totalViews = (viewsRes && viewsRes.data && viewsRes.data.view_count) || 0;
 
     res.render('story', {
       title: `${story.title} - Chi tiết truyện`,
@@ -1396,6 +1366,32 @@ async function attachCommentLikes(comments, userId) {
   }
 }
 
+// Danh sách chương của một truyện (id, số, tên) dùng cho mục lục và nút trước/sau.
+// Nhớ tạm 30 giây để mỗi lần mở chương không phải hỏi lại cơ sở dữ liệu.
+const _chaptersListCache = new Map();
+async function getChaptersList(storyId) {
+  const hit = _chaptersListCache.get(storyId);
+  if (hit && Date.now() - hit.t < 30000) return hit.v;
+  let list = [];
+  const PAGE_SIZE = 1000; // PostgREST giới hạn 1000 dòng mỗi lần
+  let from = 0;
+  while (true) {
+    const { data: pageData, error: pageErr } = await supabase
+      .from('chapters')
+      .select('id, chapter_number, title')
+      .eq('story_id', storyId)
+      .order('chapter_number', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (pageErr) throw pageErr;
+    if (!pageData || pageData.length === 0) break;
+    list = list.concat(pageData);
+    if (pageData.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  _chaptersListCache.set(storyId, { t: Date.now(), v: list });
+  return list;
+}
+
 router.get('/story/:story_id/chapter/:chapter_number', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
@@ -1405,18 +1401,33 @@ router.get('/story/:story_id/chapter/:chapter_number', async (req, res) => {
   const chapterNumber = parseFloat(req.params.chapter_number);
   
   try {
-    // 1. Lấy thông tin truyện (kèm story_type để phân biệt truyện tranh hay truyện chữ)
-    const { data: story } = await supabase.from('stories').select('id, title, story_type').eq('id', storyId).single();
+    // 1+2. Chạy song song: truyện, nội dung chương, mục lục, bình luận (không phụ thuộc nhau)
+    const chaptersListP = getChaptersList(storyId);
+    chaptersListP.catch(() => {}); // lỗi sẽ được xử lý ở chỗ await bên dưới
+    const commentsP = (async () => {
+      try {
+        const { data: commentsData } = await supabase
+          .from('comments')
+          .select('*, users!comments_user_id_fkey(display_name, avatar, equipped_badge, equipped_frame, user_stats(chapters_read))')
+          .eq('story_id', storyId)
+          .eq('chapter_number', chapterNumber)
+          .order('created_at', { ascending: false });
+        const list = commentsData || [];
+        await attachCommentLikes(list, req.user && req.user.id);
+        return list;
+      } catch (e) {
+        console.error('Lỗi lấy bình luận chương:', e);
+        return [];
+      }
+    })();
+
+    const [storyRes, chapterRes] = await Promise.all([
+      supabase.from('stories').select('id, title, story_type').eq('id', storyId).single(),
+      supabase.from('chapters').select('*').eq('story_id', storyId).eq('chapter_number', chapterNumber).single()
+    ]);
+    const story = storyRes.data;
     if (!story) return res.status(404).send('Không tìm thấy truyện.');
-
-    // 2. Lấy nội dung chương
-    const { data: chapter, error: chapterErr } = await supabase
-      .from('chapters')
-      .select('*')
-      .eq('story_id', storyId)
-      .eq('chapter_number', chapterNumber)
-      .single();
-
+    const { data: chapter, error: chapterErr } = chapterRes;
     if (chapterErr || !chapter) {
       return res.status(404).send('Không tìm thấy chương truyện.');
     }
@@ -1499,48 +1510,16 @@ router.get('/story/:story_id/chapter/:chapter_number', async (req, res) => {
     }
 
 
-    // 4. Lấy danh sách toàn bộ chương để hiển thị trong mục lục nhanh và tính toán điều hướng (hỗ trợ phân trang để vượt qua giới hạn 1000 dòng của PostgREST)
-    let chaptersList = [];
-    {
-      const PAGE_SIZE = 1000;
-      let from = 0;
-      while (true) {
-        const { data: pageData, error: pageErr } = await supabase
-          .from('chapters')
-          .select('id, chapter_number, title')
-          .eq('story_id', storyId)
-          .order('chapter_number', { ascending: true })
-          .range(from, from + PAGE_SIZE - 1);
-
-        if (pageErr) throw pageErr;
-        if (!pageData || pageData.length === 0) break;
-
-        chaptersList = chaptersList.concat(pageData);
-        if (pageData.length < PAGE_SIZE) break;
-        from += PAGE_SIZE;
-      }
-    }
+    // 4. Danh sách toàn bộ chương (đã tải song song ở trên)
+    const chaptersList = await chaptersListP;
 
     // Tìm chương trước và chương sau dựa trên danh sách đã sắp xếp để hỗ trợ cả số thập phân và khoảng trống
     const currentIndex = (chaptersList || []).findIndex(ch => Number(ch.chapter_number) === Number(chapterNumber));
     const prevChapter = currentIndex > 0 ? chaptersList[currentIndex - 1] : null;
     const nextChapter = currentIndex !== -1 && currentIndex < (chaptersList || []).length - 1 ? chaptersList[currentIndex + 1] : null;
 
-    // 5. Lấy danh sách bình luận của chương truyện này
-    let comments = [];
-    try {
-      const { data: commentsData } = await supabase
-        .from('comments')
-        .select('*, users!comments_user_id_fkey(display_name, avatar, equipped_badge, equipped_frame, user_stats(chapters_read))')
-        .eq('story_id', storyId)
-        .eq('chapter_number', chapterNumber)
-        .order('created_at', { ascending: false });
-      
-      comments = commentsData || [];
-      await attachCommentLikes(comments, req.user && req.user.id);
-    } catch (e) {
-      console.error('Lỗi lấy bình luận chương:', e);
-    }
+    // 5. Bình luận của chương (đã tải song song ở trên)
+    const comments = await commentsP;
 
     // Tối ưu tốc độ tải ảnh truyện tranh:
     // 1. Khử triệt để ký tự xuống dòng thừa \r \n ở cuối URL ảnh (vd: .jpg\r)
