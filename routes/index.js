@@ -203,35 +203,6 @@ async function awardReadingExp(userId, storyId, chapterNumber) {
   return { earnedExp: true, rankUp, chaptersRead };
 }
 
-// Hàm ghi nhận tiến độ đọc truyện cho Đấu Trường Nữ Thần (nhiệm vụ ngày)
-async function awardReadingCardDrop(userId, chaptersRead) {
-  try {
-    // Chỉ cập nhật tiến độ đọc truyện vào user_card_quests cho nhiệm vụ ngày
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const { data: qRow } = await supabase
-      .from('user_card_quests')
-      .select('id, read_chapters')
-      .eq('user_id', userId)
-      .eq('quest_date', todayStr)
-      .maybeSingle();
-
-    if (qRow) {
-      await supabase.from('user_card_quests')
-        .update({ read_chapters: (qRow.read_chapters || 0) + 1, updated_at: new Date().toISOString() })
-        .eq('id', qRow.id);
-    } else {
-      await supabase.from('user_card_quests')
-        .insert([{ user_id: userId, quest_date: todayStr, read_chapters: 1 }]);
-    }
-
-    // Không còn rơi hòm trực tiếp mỗi chương, người chơi nhận qua nhiệm vụ ngày
-    return { questUpdated: true };
-  } catch (err) {
-    console.error('Lỗi cập nhật tiến độ nhiệm vụ đọc thẻ bài:', err);
-    return null;
-  }
-}
-
 // Upload ảnh: dùng Cloudflare R2 (dự phòng Supabase nếu chưa cấu hình R2) - xem services/storage.js
 const storage = require('../services/storage');
 async function uploadToSupabase(file) {
@@ -1687,7 +1658,6 @@ router.post('/chapter/read-confirm', async (req, res) => {
     earnedExp = result ? result.earnedExp : false;
     rankUp = result ? result.rankUp : null;
     if (earnedExp) {
-      await awardReadingCardDrop(req.user.id, result.chaptersRead || 1);
     }
   } catch (err) {
     console.error('Lỗi cộng EXP trong xác nhận:', err);
@@ -2344,9 +2314,7 @@ router.get('/leaderboard', async (req, res) => {
       topComicRated,
       topNovelRated,
       topComicBookmarks,
-      topNovelBookmarks,
-      pvpLeaderboardData,
-      combatLeaderboardData
+      topNovelBookmarks
     ] = await Promise.all([
       supabase.from('leaderboard_by_exp').select('*').order('chapters_read', { ascending: false }).order('exp', { ascending: false }).limit(20),
       fetchTopAuthors(20),
@@ -2359,21 +2327,15 @@ router.get('/leaderboard', async (req, res) => {
       getTypeRankings('comic', 'rated', 20),
       getTypeRankings('novel', 'rated', 20),
       getTypeRankings('comic', 'bookmarks', 20),
-      getTypeRankings('novel', 'bookmarks', 20),
-      supabase.from('arena_ranks').select('user_id, elo_points, tier, wins, losses, users(id, display_name, avatar)').order('elo_points', { ascending: false }).limit(30),
-      supabase.from('user_card_teams').select('user_id, combat_power, slot_1, slot_2, slot_3, users(id, display_name, avatar), slot1:slot_1(id, name, avatar_url, rarity), slot2:slot_2(id, name, avatar_url, rarity), slot3:slot_3(id, name, avatar_url, rarity)').order('combat_power', { ascending: false }).limit(30)
+      getTypeRankings('novel', 'bookmarks', 20)
     ]);
 
     const leaderboard = readers || [];
-    const pvpLeaderboard = (pvpLeaderboardData && pvpLeaderboardData.data) ? pvpLeaderboardData.data : [];
-    const combatLeaderboard = (combatLeaderboardData && combatLeaderboardData.data) ? combatLeaderboardData.data : [];
 
     res.render('leaderboard', {
       title: 'Bảng xếp hạng',
       user: req.user,
       leaderboard,
-      pvpLeaderboard,
-      combatLeaderboard,
       topAuthors,
       topComicDaily,
       topNovelDaily,

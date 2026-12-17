@@ -23,15 +23,6 @@ router.get('/daily-reward', async (req, res) => {
 
         if (fetchErr) throw fetchErr;
 
-        // 2. Lấy Top 100 người chơi BXH Game Đấu Trường Nữ Thần theo Elo
-        const { data: topGameUsers, error: gameFetchErr } = await supabase
-            .from('arena_ranks')
-            .select('user_id, elo_points')
-            .order('elo_points', { ascending: false })
-            .limit(100);
-
-        if (gameFetchErr) console.error('Lỗi lấy BXH Game arena_ranks:', gameFetchErr);
-
         // Cơ cấu giải thưởng BXH Độc giả
         const getReaderReward = (rank) => {
             if (rank === 1) return 100;
@@ -42,19 +33,6 @@ router.get('/daily-reward', async (req, res) => {
             if (rank >= 11 && rank <= 20) return 20;
             if (rank >= 21 && rank <= 50) return 10;
             if (rank >= 51 && rank <= 100) return 5;
-            return 0;
-        };
-
-        // Cơ cấu giải thưởng BXH Game (Bằng nửa BXH Độc giả)
-        const getGameReward = (rank) => {
-            if (rank === 1) return 50;
-            if (rank === 2) return 40;
-            if (rank === 3) return 30;
-            if (rank >= 4 && rank <= 5) return 20;
-            if (rank >= 6 && rank <= 10) return 15;
-            if (rank >= 11 && rank <= 20) return 10;
-            if (rank >= 21 && rank <= 50) return 5;
-            if (rank >= 51 && rank <= 100) return 3;
             return 0;
         };
 
@@ -80,25 +58,6 @@ router.get('/daily-reward', async (req, res) => {
             }
         }
 
-        // Phân bổ phần thưởng BXH Game Đấu Trường
-        if (topGameUsers && topGameUsers.length > 0) {
-            for (let i = 0; i < topGameUsers.length; i++) {
-                const rank = i + 1;
-                const gameUser = topGameUsers[i];
-                const rewardExp = getGameReward(rank);
-
-                if (rewardExp > 0 && gameUser.user_id) {
-                    notifications.push({
-                        user_id: gameUser.user_id,
-                        message: `⚔️ Chúc mừng bạn đạt Top ${rank} BXH Đấu Trường Nữ Thần ngày hôm nay! Bạn nhận được ${rewardExp} EXP phần thưởng (bằng nửa BXH truyện).`,
-                        link: '/leaderboard',
-                        is_read: false
-                    });
-                    expAddMap[gameUser.user_id] = (expAddMap[gameUser.user_id] || 0) + rewardExp;
-                }
-            }
-        }
-
         // 1. Lưu tất cả thông báo
         if (notifications.length > 0) {
             const { error: notifErr } = await supabase
@@ -107,7 +66,7 @@ router.get('/daily-reward', async (req, res) => {
             if (notifErr) console.error('Error inserting notifications:', notifErr);
         }
 
-        // 2. Cập nhật EXP trong user_stats (gộp thưởng nếu user nằm trong cả 2 BXH)
+        // 2. Cập nhật EXP trong user_stats
         const rewardedUserIds = Object.keys(expAddMap);
         if (rewardedUserIds.length > 0) {
             const { data: curStats } = await supabase
@@ -131,7 +90,7 @@ router.get('/daily-reward', async (req, res) => {
 
         return res.status(200).json({ 
             success: true, 
-            message: `Rewarded ${rewardedUserIds.length} users successfully (Reader + Game Leaderboard).` 
+            message: `Rewarded ${rewardedUserIds.length} users successfully.` 
         });
 
     } catch (error) {
