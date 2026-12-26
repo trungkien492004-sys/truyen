@@ -2614,13 +2614,12 @@ img, video, iframe, canvas, svg { max-width: 100%; }
         flex-basis: 100% !important;
         min-width: 0 !important;
     }
-    /* Khối chữ "flex:1; min-width:2xxpx" (banner Yu-Gi, hồ sơ): chiếm trọn 1 dòng
+    /* Khối chữ "flex:1; min-width:2xxpx" (banner game, hồ sơ): chiếm trọn 1 dòng
        để co theo màn hình mà không bị bóp hẹp (min-width:0 đơn thuần làm trang cao vọt) */
     [style*="flex: 1; min-width: 250px"], [style*="flex: 1; min-width: 280px"] {
         flex-basis: 100% !important;
         min-width: 0 !important;
     }
-    .yugi-promo-card { padding: 1.1rem 1.1rem !important; }
     /* Lưới "5 chương mới nhất": minmax(280px) tràn trên máy 320px */
     .latest-chapters-box > div[style*="minmax(280px"] {
         grid-template-columns: minmax(0, 1fr) !important;
